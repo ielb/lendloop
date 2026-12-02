@@ -1,0 +1,95 @@
+{
+  "id": "LLErrorHandler01",
+  "name": "LendLoop: error handler",
+  "active": false,
+  "nodes": [
+    {
+      "id": "e1",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e2",
+      "name": "Build failure event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// INT-5: make every failed run visible in Convex. IDs and messages only, emails scrubbed.\nconst crypto = require('crypto');\nconst e = $json.execution || {};\nconst scrub = (s) => String(s || '').replace(/[^\\s@<>\"']+@[^\\s@<>\"']+/g, '[email]');\nconst detail = scrub(`${($json.workflow || {}).name || 'Workflow'} failed at \"${e.lastNodeExecuted || 'trigger'}\": ${(e.error || {}).message || 'unknown error'}`).slice(0, 500);\nconsole.log('[lendloop] workflow failed', e.id, detail);\nconst body = JSON.stringify({ idempotencyKey: `wf-failed:${e.id || Date.now()}`, type: 'workflow_failed', detail });\nconst ts = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto.createHmac('sha256', $env.CONVEX_INBOUND_SECRET).update(ts + '.' + body).digest('hex');\nreturn [{ json: { body, ts, signature } }];"
+      }
+    },
+    {
+      "id": "e3",
+      "name": "Write to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/automation-events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.ts }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Build failure event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build failure event": {
+      "main": [
+        [
+          {
+            "node": "Write to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris"
+  },
+  "pinData": {}
+}
